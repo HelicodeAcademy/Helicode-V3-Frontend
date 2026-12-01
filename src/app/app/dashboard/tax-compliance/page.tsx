@@ -8,7 +8,7 @@ export default function TaxCompliancePage() {
   const { setTitle } = useContext(PageTitleContext);
 
   useEffect(() => {
-    setTitle("Tax & Compliance");
+    setTitle("");
   }, [setTitle]);
 
   return <TaxCompliance />;

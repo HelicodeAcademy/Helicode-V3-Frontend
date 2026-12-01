@@ -37,6 +37,7 @@ export interface CompanyDetailsResponse {
   offrampFeePercent?: number;
   payrollFeePercent?: number;
   currencyAccountsEnabled?: boolean;
+  complianceEnabled?: boolean;
   offrampKycStatus?: boolean;
   bankPayoutStatus?: boolean;
   employer: {

@@ -38,7 +38,7 @@ import {
   DropdownMenuItem,
 } from "@/components/ui/dropdown-menu";
 import { usePathname } from "next/navigation";
-import { TransactionsIcon } from "@/components/icons/icons";
+import { TaxComplianceIcon, TransactionsIcon } from "@/components/icons/icons";
 import {
   SidebarAccountingIcon,
   SidebarCreditCardIcon,
@@ -97,6 +97,11 @@ const primaryNav: NavItem[] = [
 
 const companyNav: NavItem[] = [
   { icon: SidebarPayrollIcon, label: "Payroll", href: "/dashboard/payroll" },
+  {
+    icon: TaxComplianceIcon,
+    label: "Compliance & Taxes",
+    href: "/dashboard/tax-compliance",
+  },
 ];
 
 const treasuryNav: NavItem[] = [
@@ -478,7 +483,7 @@ export default function DashboardLayout({
           <SidebarInset>
             <header className="flex h-16 items-center justify-between bg-[#F9FAFB] px-6">
               <h1 className="text-2xl font-bold text-[#444444]">
-                {pageTitle || "Dashboard"}
+                {pageTitle ?? "Dashboard"}
               </h1>
               <div className="flex items-center gap-2 border border-[#D2D2D2] rounded-[40px] px-3 py-1">
                 <ThemeToggle className="border-0 bg-transparent shadow-none hover:bg-[#F2F4F7]" />

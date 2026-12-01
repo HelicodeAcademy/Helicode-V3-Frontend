@@ -36,8 +36,32 @@ function formatKind(kind: string) {
     .join(" ");
 }
 
-function formatPaymentMethodLabel(paymentMethod: string) {
-  const normalized = paymentMethod.toLowerCase();
+function railLabelFromValue(value: string | null | undefined) {
+  if (!value) return null;
+
+  const normalized = value.toLowerCase().replace(/[\s_-]+/g, "");
+
+  if (
+    normalized === "ach" ||
+    normalized.includes("achsameday") ||
+    normalized.includes("samedayach")
+  ) {
+    return "ACH";
+  }
+  if (normalized.includes("wire")) return "Wire";
+  if (normalized.includes("fednow")) return "FedNow";
+  if (normalized.includes("sepa")) return "SEPA";
+
+  return null;
+}
+
+function formatPaymentMethodLabel(transaction: CompanyFeedTransaction) {
+  const rail =
+    railLabelFromValue(transaction.source?.method) ??
+    railLabelFromValue(transaction.paymentMethod);
+  if (rail) return rail;
+
+  const normalized = transaction.paymentMethod.toLowerCase();
 
   if (
     normalized.includes("fiat") ||
@@ -52,7 +76,7 @@ function formatPaymentMethodLabel(paymentMethod: string) {
     return "Crypto";
   }
 
-  return paymentMethod;
+  return transaction.paymentMethod;
 }
 
 function formatAmount(transaction: CompanyFeedTransaction) {
@@ -235,7 +259,7 @@ export function TransactionDetailSheet({
                     {transaction.status}
                   </span>
                   <span className="inline-flex items-center rounded-full border border-[#E4E7EC] bg-white px-2.5 py-1 text-xs font-medium text-[#667085]">
-                    {formatPaymentMethodLabel(transaction.paymentMethod)}
+                    {formatPaymentMethodLabel(transaction)}
                   </span>
                 </div>
               </div>
@@ -258,7 +282,7 @@ export function TransactionDetailSheet({
                   <DetailRow label="Date" value={transaction.dateDisplay} />
                   <DetailRow
                     label="Payment method"
-                    value={formatPaymentMethodLabel(transaction.paymentMethod)}
+                    value={formatPaymentMethodLabel(transaction)}
                   />
                   <DetailRow
                     label="Currency"
