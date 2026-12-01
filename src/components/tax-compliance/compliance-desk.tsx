@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Image from "next/image";
 import {
   ArrowRight,
   Check,
@@ -449,7 +450,12 @@ function HeaderAction({
   }
   return (
     <Button variant="outline" className="bg-white" type="button">
-      <Sparkles className="h-4 w-4" />
+      <Image
+        src="/compliance/setup.png"
+        alt="Sparkles"
+        width={16}
+        height={16}
+      />
       Open payroll setup
     </Button>
   );
