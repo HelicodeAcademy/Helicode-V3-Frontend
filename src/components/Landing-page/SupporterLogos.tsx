@@ -39,6 +39,12 @@ const logos = [
     width: 206,
     height: 48,
   },
+  {
+    src: "/landingpage/checker-logo-black.png",
+    alt: "Agridex logo",
+    width: 206,
+    height: 48,
+  },
 ];
 
 export default function SupporterLogos() {
