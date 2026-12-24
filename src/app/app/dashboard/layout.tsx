@@ -98,6 +98,11 @@ const primaryNav: NavItem[] = [
 const companyNav: NavItem[] = [
   { icon: SidebarPayrollIcon, label: "Payroll", href: "/dashboard/payroll" },
   {
+    icon: SidebarPayrollIcon,
+    label: "Payroll Extended",
+    href: "/dashboard/payroll-extended",
+  },
+  {
     icon: TaxComplianceIcon,
     label: "Compliance & Taxes",
     href: "/dashboard/tax-compliance",
