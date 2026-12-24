@@ -60,6 +60,8 @@ export interface PaySingleMemberResponse {
   note?: string | null;
   localAmount?: number;
   localCurrency?: string;
+  fxRate?: number | null;
+  fxQuotedAt?: string | null;
 }
 
 export interface BulkUploadSuccessfulMember {
@@ -176,7 +178,7 @@ export async function updateTeamMember(
 export async function paySingleTeamMember(
   memberId: string,
   verificationCode: string,
-  amount: number,
+  amount?: number,
   currency?: string,
   options?: {
     paymentType?: string;
@@ -186,15 +188,17 @@ export async function paySingleTeamMember(
 ): Promise<PaySingleMemberResponse> {
   const body: {
     verificationCode: string;
-    amount: number;
+    amount?: number;
     currency?: string;
     paymentType?: string;
     note?: string;
     code2fa?: string;
   } = {
     verificationCode,
-    amount,
   };
+  if (typeof amount === "number") {
+    body.amount = amount;
+  }
   if (currency) {
     body.currency = currency;
   }

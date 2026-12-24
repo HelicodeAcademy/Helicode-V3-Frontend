@@ -4,11 +4,13 @@ import { useEffect, useState } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { X, Copy, Check, Landmark } from "lucide-react";
 import { getOfframpProfile } from "@/lib/team/team-auth-service";
-import type { OfframpProfile } from "@/lib/team/team-auth-service";
+import type { OfframpBank, OfframpProfile } from "@/lib/team/team-auth-service";
+import type { SavedBankPayout } from "@/lib/bank-payouts";
 
 interface BankDetailsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  account?: SavedBankPayout | OfframpBank | null;
 }
 
 function CopyField({ label, value }: { label: string; value: string }) {
@@ -64,6 +66,7 @@ function SkeletonField() {
 export function BankDetailsModal({
   open,
   onOpenChange,
+  account = null,
 }: BankDetailsModalProps) {
   const [profile, setProfile] = useState<OfframpProfile | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -71,6 +74,13 @@ export function BankDetailsModal({
 
   useEffect(() => {
     if (!open) return;
+    if (account) {
+      setProfile(null);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
     let cancelled = false;
 
     const fetchProfile = async () => {
@@ -93,9 +103,9 @@ export function BankDetailsModal({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, account]);
 
-  const bank = profile?.bank;
+  const bank = account ?? profile?.bank;
   const hasBankAccount = Boolean(
     bank?.bankName?.trim() ||
       bank?.accountNumber?.trim() ||
@@ -163,6 +173,9 @@ export function BankDetailsModal({
                 <CopyField label="Bank branch" value={bank.bankBranch} />
               ) : null}
               <CopyField label="Country" value={countryName} />
+              {"isDefault" in bank && bank.isDefault ? (
+                <CopyField label="Default account" value="Yes" />
+              ) : null}
             </>
           )}
         </div>

@@ -30,6 +30,9 @@ export interface WalletData {
   nextPayrollDate?: string;
   nextPayrollAmount?: number;
   totalPayoutAmount?: number;
+  localBalance?: number;
+  localCurrency?: string;
+  localBalanceEstimated?: boolean;
   virtualAccount: virtualAccount;
 }
 

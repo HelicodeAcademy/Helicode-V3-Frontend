@@ -51,6 +51,7 @@ import {
   createPayrollGroup,
   updatePayrollGroupStatus,
 } from "@/lib/payroll-service";
+import { formatMemberSalary } from "@/lib/local-currency-payroll";
 
 interface SchedulePayrollModalProps {
   open: boolean;
@@ -877,6 +878,12 @@ export function SchedulePayrollModal({
                             <p className="truncate text-sm text-[#66748C]">
                               {member.role}
                             </p>
+                            {member.localAmount != null &&
+                              member.localCurrency && (
+                                <p className="truncate text-xs text-[#66748C]">
+                                  {formatMemberSalary(member).salary}
+                                </p>
+                              )}
                           </div>
                           {selected ? (
                             <div className="flex h-10 w-32 items-center rounded-lg border border-[#E4E7EC] bg-white px-2">

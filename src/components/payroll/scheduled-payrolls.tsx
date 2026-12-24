@@ -127,6 +127,9 @@ export function ScheduledPayrolls({
   );
 
   const getPerRunAmount = (payroll: PayrollGroup) => {
+    if (typeof payroll.totalPayoutAmount === "number") {
+      return payroll.totalPayoutAmount;
+    }
     const ids = new Set((payroll.teamMembers ?? []).map((member) => member.id));
     if (ids.size === 0) return 0;
     return members
@@ -156,9 +159,19 @@ export function ScheduledPayrolls({
       y += 10;
       payslipData.members.forEach((member) => {
         pdf.text(member.name, 20, y);
-        pdf.text(member.amount.toLocaleString(), 130, y);
+        const amountLabel =
+          member.localAmount != null && member.localCurrency
+            ? `${member.localAmount.toLocaleString()} ${member.localCurrency} (${member.amount.toLocaleString()} USDC)`
+            : member.amount.toLocaleString();
+        pdf.text(amountLabel, 130, y);
         y += 10;
       });
+      y += 6;
+      pdf.text(
+        `Total: ${payslipData.totalAmount.toLocaleString()} USDC`,
+        20,
+        y,
+      );
       pdf.save(`payslip-${payrollName}.pdf`);
       toast.success("Payslip generated successfully");
     } catch {

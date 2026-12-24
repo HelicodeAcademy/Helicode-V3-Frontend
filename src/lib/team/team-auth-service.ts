@@ -37,6 +37,7 @@ export interface OfframpBank {
   bankBranch: string;
   accountName: string;
   accountNumber: string;
+  isDefault?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -46,6 +47,7 @@ export interface OfframpProfile {
   email: string;
   kyc: OfframpKyc;
   bank: OfframpBank;
+  banks?: OfframpBank[];
 }
 
 // Accept talent invite

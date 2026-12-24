@@ -1,4 +1,9 @@
-import { teamGet, teamPost } from "../api-client";
+import { teamDel, teamGet, teamPatch, teamPost } from "../api-client";
+import type {
+  BankPayoutDeleteResult,
+  BankPayoutVerifyResult,
+  SavedBankPayout,
+} from "../bank-payouts";
 
 export interface KYCSubmissionData {
   country: string;
@@ -58,6 +63,7 @@ export interface BankDetailsResponse {
     bankBranch: string;
     accountName: string;
     accountNumber: string;
+    isDefault?: boolean;
     updatedAt: string;
   };
   bridgeKyc: {
@@ -172,6 +178,99 @@ export async function submitTeamBankDetails(
   const response = await teamPost<BankDetailsResponse>(
     "/team/offramp/bank",
     data,
+  );
+  return response.data;
+}
+
+export async function verifyTeamBankDetails(
+  data: BankDetailsSubmissionData,
+): Promise<BankPayoutVerifyResult> {
+  const response = await teamPost<BankPayoutVerifyResult>(
+    "/team/offramp/bank/verify",
+    data,
+  );
+  return response.data;
+}
+
+export async function listTeamBankPayouts(): Promise<SavedBankPayout[]> {
+  const response = await teamGet<SavedBankPayout[]>(
+    "/team/wallet/bank-payouts",
+  );
+  return response.data ?? [];
+}
+
+function normalizeTeamBankPayoutSave(
+  data: BankDetailsResponse | (SavedBankPayout & Partial<BankDetailsResponse>),
+): BankDetailsResponse {
+  if ("bankPayout" in data && data.bankPayout) {
+    return data as BankDetailsResponse;
+  }
+
+  const payout = data as SavedBankPayout & {
+    kycLink?: string;
+    tosLink?: string;
+    kycStatus?: BankDetailsResponse["bridgeKyc"]["kycStatus"];
+    tosStatus?: BankDetailsResponse["bridgeKyc"]["tosStatus"];
+    bridgeKyc?: BankDetailsResponse["bridgeKyc"];
+  };
+
+  return {
+    bankPayout: {
+      id: payout.id,
+      country: payout.country,
+      currencyCode: payout.currencyCode,
+      channelId: "",
+      networkId: "",
+      bankName: payout.bankName,
+      bankBranch: payout.bankBranch ?? "",
+      accountName: payout.accountName,
+      accountNumber: payout.accountNumber,
+      isDefault: payout.isDefault,
+      updatedAt: payout.updatedAt ?? "",
+    },
+    bridgeKyc: payout.bridgeKyc ?? {
+      kycLink: payout.kycLink,
+      tosLink: payout.tosLink,
+      kycStatus: payout.kycStatus ?? "not_started",
+      tosStatus: payout.tosStatus ?? "pending",
+    },
+  };
+}
+
+export async function addTeamBankPayout(
+  data: BankDetailsSubmissionData,
+): Promise<BankDetailsResponse> {
+  const response = await teamPost<
+    BankDetailsResponse | (SavedBankPayout & Partial<BankDetailsResponse>)
+  >("/team/offramp/bank-payouts", data);
+  return normalizeTeamBankPayoutSave(response.data);
+}
+
+export async function updateTeamBankPayout(
+  id: string,
+  data: BankDetailsSubmissionData,
+): Promise<BankDetailsResponse> {
+  const response = await teamPatch<
+    BankDetailsResponse | (SavedBankPayout & Partial<BankDetailsResponse>)
+  >(`/team/offramp/bank-payouts/${id}`, data);
+  return normalizeTeamBankPayoutSave(response.data);
+}
+
+export async function setDefaultTeamBankPayout(
+  id: string,
+): Promise<SavedBankPayout> {
+  const response = await teamPost<SavedBankPayout>(
+    `/team/offramp/bank-payouts/${id}/default`,
+    {},
+  );
+  return response.data;
+}
+
+export async function deleteTeamBankPayout(
+  id: string,
+): Promise<BankPayoutDeleteResult> {
+  const response = await teamDel<BankPayoutDeleteResult>(
+    `/team/offramp/bank-payouts/${id}`,
   );
   return response.data;
 }

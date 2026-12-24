@@ -11,6 +11,7 @@ import {
 import { TeamBankDetailsForm } from "./team-bank-details-form";
 import { TeamBankVerificationModal } from "./team-bank-verification-modal";
 import { BankDetailsResponse } from "@/lib/team/team-kyc-service";
+import type { BankPayoutFormMode, SavedBankPayout } from "@/lib/bank-payouts";
 import { useState } from "react";
 
 interface TeamBankDetailsModalProps {
@@ -19,6 +20,9 @@ interface TeamBankDetailsModalProps {
   onSuccess?: () => void;
   kycStatus?: "not_started" | "pending" | "approved" | "rejected" | "incomplete";
   tosStatus?: "not_started" | "pending" | "approved" | "rejected" | "incomplete";
+  formMode?: BankPayoutFormMode;
+  payoutId?: string;
+  initialAccount?: SavedBankPayout | null;
 }
 
 export function TeamBankDetailsModal({
@@ -27,6 +31,9 @@ export function TeamBankDetailsModal({
   onSuccess,
   kycStatus,
   tosStatus,
+  formMode = "default",
+  payoutId,
+  initialAccount = null,
 }: TeamBankDetailsModalProps) {
   const [bankDetails, setBankDetails] = useState<BankDetailsResponse | null>(
     null,
@@ -61,7 +68,11 @@ export function TeamBankDetailsModal({
         <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader className="pr-10">
           <DialogTitle className="text-2xl text-[#101828]">
-            Add Bank Details
+            {formMode === "edit"
+              ? "Update bank details"
+              : formMode === "add"
+                ? "Add another payout account"
+                : "Add Bank Details"}
           </DialogTitle>
             <DialogDescription className="text-[#667085] mt-2">
               Add your bank account details for payout processing. Ensure all
@@ -71,10 +82,9 @@ export function TeamBankDetailsModal({
 
           <div className="mt-6">
             <TeamBankDetailsForm
-              // onSuccess={() => {
-              //   onSuccess?.();
-              //   onOpenChange(false);
-              // }}
+              mode={formMode}
+              payoutId={payoutId}
+              initialAccount={initialAccount}
               onSuccess={handleFormSuccess}
             />
           </div>

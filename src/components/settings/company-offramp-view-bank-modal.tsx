@@ -7,10 +7,12 @@ import {
   getCompanyBankPayout,
   type CompanyOfframpBank,
 } from "@/lib/company-offramp-service";
+import type { SavedBankPayout } from "@/lib/bank-payouts";
 
 interface CompanyOfframpViewBankModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  account?: CompanyOfframpBank | SavedBankPayout | null;
 }
 
 function CopyField({ label, value }: { label: string; value: string }) {
@@ -66,13 +68,23 @@ function SkeletonField() {
 export function CompanyOfframpViewBankModal({
   open,
   onOpenChange,
+  account = null,
 }: CompanyOfframpViewBankModalProps) {
-  const [bank, setBank] = useState<CompanyOfframpBank | null>(null);
+  const [bank, setBank] = useState<CompanyOfframpBank | SavedBankPayout | null>(
+    null,
+  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
+    if (account) {
+      setBank(account);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
+
     let cancelled = false;
 
     const fetchBank = async () => {
@@ -96,7 +108,7 @@ export function CompanyOfframpViewBankModal({
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, account]);
 
   const countryName = bank
     ? (new Intl.DisplayNames(["en"], { type: "region" }).of(bank.country) ??
@@ -145,6 +157,9 @@ export function CompanyOfframpViewBankModal({
                 <CopyField label="Bank branch" value={bank.bankBranch} />
               ) : null}
               <CopyField label="Country" value={countryName} />
+              {bank.isDefault ? (
+                <CopyField label="Default account" value="Yes" />
+              ) : null}
             </>
           )}
         </div>

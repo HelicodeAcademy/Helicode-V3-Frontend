@@ -8,8 +8,18 @@ import { Input } from "@/components/ui/input";
 import {
   getCompanyOffRampQuote,
   initiateCompanyFiatWithdrawal,
+  listCompanyBankPayouts,
   type CompanyOffRampQuoteResponse,
 } from "@/lib/company-offramp-service";
+import { getCompanyDetails } from "@/lib/company-details";
+import {
+  bankPayoutIdForRequest,
+  defaultBankPayout,
+  isCompanyMultipleBankPayoutsEnabled,
+  sortBankPayouts,
+  type SavedBankPayout,
+} from "@/lib/bank-payouts";
+import { BankPayoutAccountPicker } from "@/components/wallet/bank-payout-account-picker";
 import { requestTransactionVerificationCode } from "@/lib/transaction-verification-service";
 import { useDebounce } from "@/hooks/use-debounce";
 import { useWalletStore } from "@/store/wallet-store";
@@ -41,6 +51,10 @@ export function CompanyFiatWithdrawalForm({
   const [quote, setQuote] = useState<CompanyOffRampQuoteResponse | null>(null);
   const [isQuoteLoading, setIsQuoteLoading] = useState(false);
   const [quoteError, setQuoteError] = useState("");
+  const [multipleBankPayoutsEnabled, setMultipleBankPayoutsEnabled] =
+    useState(false);
+  const [accounts, setAccounts] = useState<SavedBankPayout[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const { walletData } = useWalletStore();
   const { requireAuthenticator, handleSubmitError } = useMoneyTwoFa();
   const {
@@ -59,6 +73,36 @@ export function CompanyFiatWithdrawalForm({
   const walletBalance = walletData?.balance ?? 0;
   const requestedAmount = watch("amount");
   const debouncedAmount = useDebounce(requestedAmount, 500);
+  const selectedAccount =
+    accounts.find((account) => account.id === selectedAccountId) ?? null;
+  const selectedBankPayoutId = multipleBankPayoutsEnabled
+    ? bankPayoutIdForRequest(selectedAccount)
+    : undefined;
+
+  useEffect(() => {
+    const loadAccounts = async () => {
+      try {
+        const company = await getCompanyDetails();
+        const enabled = isCompanyMultipleBankPayoutsEnabled(company);
+        setMultipleBankPayoutsEnabled(enabled);
+        if (!enabled) {
+          setAccounts([]);
+          setSelectedAccountId("");
+          return;
+        }
+
+        const data = sortBankPayouts(await listCompanyBankPayouts());
+        setAccounts(data);
+        setSelectedAccountId(defaultBankPayout(data)?.id ?? "");
+      } catch {
+        setMultipleBankPayoutsEnabled(false);
+        setAccounts([]);
+        setSelectedAccountId("");
+      }
+    };
+
+    void loadAccounts();
+  }, []);
 
   useEffect(() => {
     const amount = Number(debouncedAmount);
@@ -80,7 +124,10 @@ export function CompanyFiatWithdrawalForm({
       setQuoteError("");
 
       try {
-        const quoteResponse = await getCompanyOffRampQuote(amount);
+        const quoteResponse = await getCompanyOffRampQuote(
+          amount,
+          selectedBankPayoutId,
+        );
         setQuote(quoteResponse);
       } catch (error) {
         setQuote(null);
@@ -93,7 +140,7 @@ export function CompanyFiatWithdrawalForm({
     };
 
     void fetchQuote();
-  }, [debouncedAmount, walletBalance]);
+  }, [debouncedAmount, walletBalance, selectedBankPayoutId]);
 
   const handleRequestCode = async () => {
     try {
@@ -163,6 +210,7 @@ export function CompanyFiatWithdrawalForm({
         verificationCode: code,
         reason: withdrawalData.reason,
         ...(code2fa ? { code2fa } : {}),
+        ...(selectedBankPayoutId ? { bankPayoutId: selectedBankPayoutId } : {}),
       });
 
       toast.success("Withdrawal initiated successfully!");
@@ -209,6 +257,14 @@ export function CompanyFiatWithdrawalForm({
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+      {multipleBankPayoutsEnabled && (
+        <BankPayoutAccountPicker
+          accounts={accounts}
+          value={selectedAccountId}
+          onChange={setSelectedAccountId}
+        />
+      )}
+
       {/* Amount */}
       <div>
         <label className="block text-sm font-medium text-[#101828] mb-1.5">

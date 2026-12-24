@@ -24,6 +24,15 @@ import { getOffRampQuote, type OffRampQuoteResponse } from "@/lib/kyc-service";
 import { useDebounce } from "@/hooks/use-debounce";
 import { OfframpFiatQuoteSummary } from "@/components/wallet/offramp-quote-summary";
 import { getOfframpProfile } from "@/lib/team/team-auth-service";
+import { listTeamBankPayouts } from "@/lib/team/team-kyc-service";
+import {
+  bankPayoutIdForRequest,
+  defaultBankPayout,
+  isTeamMultipleBankPayoutsEnabled,
+  sortBankPayouts,
+  type SavedBankPayout,
+} from "@/lib/bank-payouts";
+import { BankPayoutAccountPicker } from "@/components/wallet/bank-payout-account-picker";
 import {
   currencySymbol,
   formatPayrollMoney,
@@ -55,7 +64,11 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
   const [quoteError, setQuoteError] = useState("");
   const [inputCurrency, setInputCurrency] = useState("USD");
   const [bankCurrency, setBankCurrency] = useState<string | null>(null);
+  const [accounts, setAccounts] = useState<SavedBankPayout[]>([]);
+  const [selectedAccountId, setSelectedAccountId] = useState("");
   const { teamMember } = useTeamKYCStore();
+  const multipleBankPayoutsEnabled =
+    isTeamMultipleBankPayoutsEnabled(teamMember);
   const { requireAuthenticator, handleSubmitError } = useMoneyTwoFa(true);
   const {
     register,
@@ -80,19 +93,43 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
       ? [{ value: bankCurrency, label: bankCurrency }]
       : []),
   ];
+  const selectedAccount =
+    accounts.find((account) => account.id === selectedAccountId) ?? null;
+  const selectedBankPayoutId = multipleBankPayoutsEnabled
+    ? bankPayoutIdForRequest(selectedAccount)
+    : undefined;
 
   useEffect(() => {
     const loadBank = async () => {
       try {
+        if (multipleBankPayoutsEnabled) {
+          const data = sortBankPayouts(await listTeamBankPayouts());
+          setAccounts(data);
+          const selected = defaultBankPayout(data);
+          setSelectedAccountId(selected?.id ?? "");
+          setBankCurrency(selected?.currencyCode?.toUpperCase() || null);
+          return;
+        }
+
         const profile = await getOfframpProfile();
         const code = profile.bank?.currencyCode?.toUpperCase() || null;
         setBankCurrency(code);
+        setAccounts([]);
+        setSelectedAccountId("");
       } catch {
         setBankCurrency(null);
+        setAccounts([]);
+        setSelectedAccountId("");
       }
     };
     void loadBank();
-  }, []);
+  }, [multipleBankPayoutsEnabled]);
+
+  useEffect(() => {
+    if (!multipleBankPayoutsEnabled || !selectedAccount) return;
+    setBankCurrency(selectedAccount.currencyCode?.toUpperCase() || null);
+    setInputCurrency("USD");
+  }, [multipleBankPayoutsEnabled, selectedAccount]);
 
   useEffect(() => {
     const amount = Number(debouncedAmount);
@@ -111,6 +148,7 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
         const quoteResponse = await getOffRampQuote(
           amount,
           isLocalPayrollCurrency(inputCurrency) ? inputCurrency : undefined,
+          selectedBankPayoutId,
         );
         setQuote(quoteResponse);
 
@@ -136,7 +174,7 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
     };
 
     void fetchQuote();
-  }, [debouncedAmount, walletBalance, inputCurrency]);
+  }, [debouncedAmount, walletBalance, inputCurrency, selectedBankPayoutId]);
 
   const handleRequestCode = async () => {
     try {
@@ -208,6 +246,7 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
           ? { currency: inputCurrency }
           : {}),
         ...(code2fa ? { code2fa } : {}),
+        ...(selectedBankPayoutId ? { bankPayoutId: selectedBankPayoutId } : {}),
       });
 
       toast.success("Withdrawal initiated successfully!");
@@ -256,6 +295,14 @@ export function TeamWithdrawalForm({ onSuccess }: TeamWithdrawalFormProps) {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+      {multipleBankPayoutsEnabled && (
+        <BankPayoutAccountPicker
+          accounts={accounts}
+          value={selectedAccountId}
+          onChange={setSelectedAccountId}
+        />
+      )}
+
       <div>
         <div className="mb-1.5 flex items-center justify-between gap-3">
           <label className="block text-sm font-medium text-[#101828]">

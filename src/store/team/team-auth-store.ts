@@ -44,6 +44,9 @@ export interface TeamMeResponse {
   email: string;
   country: string;
   status: "VERIFIED" | "UNVERIFIED" | "PENDING";
+  localCurrencyPayEnabled?: boolean;
+  localSalaryAtPayEnabled?: boolean;
+  multipleBankPayoutsEnabled?: boolean;
   kycStatus?: boolean;
   bankPayoutStatus?: boolean;
   bridgeFiatPayoutEnabled?: boolean;
@@ -55,6 +58,7 @@ export interface TeamMeResponse {
     balance: number;
     localBalance?: number;
     localCurrency?: string;
+    localBalanceEstimated?: boolean;
   };
   companies: {
     company: {

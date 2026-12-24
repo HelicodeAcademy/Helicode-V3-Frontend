@@ -1,6 +1,6 @@
 "use client";
 
-import { useContext, useEffect, useMemo, useState } from "react";
+import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { TeamPageTitleContext } from "../layout";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,14 @@ import { BankDetailsModal } from "@/components/settings/bank-details-modal";
 import { Edit2 } from "lucide-react";
 import { TeamKYCModal } from "@/components/team-dashboard/kyc/team-kyc-modal";
 import { TwoFaSettings } from "@/components/settings/two-fa-settings";
+import { TeamBankPayoutsList } from "@/components/team-dashboard/kyc/team-bank-payouts-list";
+import { listTeamBankPayouts } from "@/lib/team/team-kyc-service";
+import {
+  isTeamMultipleBankPayoutsEnabled,
+  sortBankPayouts,
+  type BankPayoutFormMode,
+  type SavedBankPayout,
+} from "@/lib/bank-payouts";
 
 export default function TeamSettingsPage() {
   const { setTitle } = useContext(TeamPageTitleContext);
@@ -26,8 +34,41 @@ export default function TeamSettingsPage() {
   const [updateKycModalOpen, setUpdateKycModalOpen] = useState(false);
   const [updateBankModalOpen, setUpdateBankModalOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [accounts, setAccounts] = useState<SavedBankPayout[]>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+  const [viewingAccount, setViewingAccount] = useState<SavedBankPayout | null>(
+    null,
+  );
+  const [bankFormMode, setBankFormMode] =
+    useState<BankPayoutFormMode>("default");
+  const [editingAccount, setEditingAccount] = useState<SavedBankPayout | null>(
+    null,
+  );
   const { teamMember, setTeamMember } = useTeamKYCStore();
   const { hasPin: teamHasPin } = useTeamAuthStore();
+  const multipleBankPayoutsEnabled =
+    isTeamMultipleBankPayoutsEnabled(teamMember);
+
+  const loadAccounts = useCallback(async () => {
+    if (!multipleBankPayoutsEnabled) {
+      setAccounts([]);
+      return;
+    }
+
+    try {
+      setLoadingAccounts(true);
+      const data = await listTeamBankPayouts();
+      setAccounts(sortBankPayouts(data));
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to load payout accounts",
+      );
+    } finally {
+      setLoadingAccounts(false);
+    }
+  }, [multipleBankPayoutsEnabled]);
 
   useEffect(() => {
     setTitle("Settings");
@@ -66,6 +107,10 @@ export default function TeamSettingsPage() {
     return () =>
       document.removeEventListener("visibilitychange", refreshOnReturn);
   }, [updateKycModalOpen]);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
 
   const fullName = useMemo(() => {
     if (!teamMember) return "Team member";
@@ -230,15 +275,63 @@ export default function TeamSettingsPage() {
                     </div>
                   </div>
                 </div>
-                <Button
-                  onClick={() => setUpdateBankModalOpen(true)}
-                  disabled={!teamMember?.kycStatus}
-                  className="bg-[#0084FD] text-white hover:bg-[#0084FD]/90 disabled:opacity-50"
-                >
-                  <Edit2 className="h-4 w-4 mr-2" />
-                  Update Bank Details
-                </Button>
+                {!multipleBankPayoutsEnabled && (
+                  <Button
+                    onClick={() => {
+                      setBankFormMode("default");
+                      setEditingAccount(null);
+                      setUpdateBankModalOpen(true);
+                    }}
+                    disabled={!teamMember?.kycStatus}
+                    className="bg-[#0084FD] text-white hover:bg-[#0084FD]/90 disabled:opacity-50"
+                  >
+                    <Edit2 className="h-4 w-4 mr-2" />
+                    Update Bank Details
+                  </Button>
+                )}
               </div>
+
+              {multipleBankPayoutsEnabled && (
+                <div className="mt-4">
+                  {accounts.length === 0 && !loadingAccounts ? (
+                    <Button
+                      onClick={() => {
+                        setBankFormMode("default");
+                        setEditingAccount(null);
+                        setUpdateBankModalOpen(true);
+                      }}
+                      disabled={!teamMember?.kycStatus}
+                      className="bg-[#0084FD] text-white hover:bg-[#0084FD]/90 disabled:opacity-50"
+                    >
+                      Add account
+                    </Button>
+                  ) : (
+                    <TeamBankPayoutsList
+                      accounts={accounts}
+                      loading={loadingAccounts}
+                      canEdit={Boolean(teamMember?.kycStatus)}
+                      onAdd={() => {
+                        setBankFormMode("add");
+                        setEditingAccount(null);
+                        setUpdateBankModalOpen(true);
+                      }}
+                      onEdit={(account) => {
+                        setBankFormMode("edit");
+                        setEditingAccount(account);
+                        setUpdateBankModalOpen(true);
+                      }}
+                      onView={(account) => {
+                        setViewingAccount(account);
+                        setViewBankDetailsOpen(true);
+                      }}
+                      onChanged={() => {
+                        void fetchTeamMember(true);
+                        void loadAccounts();
+                      }}
+                    />
+                  )}
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -246,7 +339,11 @@ export default function TeamSettingsPage() {
 
       <BankDetailsModal
         open={viewBankDetailsOpen}
-        onOpenChange={setViewBankDetailsOpen}
+        onOpenChange={(open) => {
+          setViewBankDetailsOpen(open);
+          if (!open) setViewingAccount(null);
+        }}
+        account={viewingAccount}
       />
 
       <ChangePasswordModal
@@ -277,8 +374,12 @@ export default function TeamSettingsPage() {
       <TeamBankDetailsUpdateModal
         open={updateBankModalOpen}
         onOpenChange={setUpdateBankModalOpen}
+        formMode={bankFormMode}
+        payoutId={editingAccount?.id}
+        initialAccount={editingAccount}
         onSuccess={() => {
           fetchTeamMember();
+          void loadAccounts();
           toast.success("Bank details updated successfully!");
         }}
       />
@@ -290,16 +391,25 @@ function TeamBankDetailsUpdateModal({
   open,
   onOpenChange,
   onSuccess,
+  formMode,
+  payoutId,
+  initialAccount,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
+  formMode: BankPayoutFormMode;
+  payoutId?: string;
+  initialAccount?: SavedBankPayout | null;
 }) {
   return (
     <TeamBankDetailsModalWithoutVerification
       open={open}
       onOpenChange={onOpenChange}
       onSuccess={onSuccess}
+      formMode={formMode}
+      payoutId={payoutId}
+      initialAccount={initialAccount}
     />
   );
 }
@@ -319,17 +429,27 @@ function TeamBankDetailsModalWithoutVerification({
   open,
   onOpenChange,
   onSuccess,
+  formMode = "default",
+  payoutId,
+  initialAccount = null,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onSuccess?: () => void;
+  formMode?: BankPayoutFormMode;
+  payoutId?: string;
+  initialAccount?: SavedBankPayout | null;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="text-2xl text-[#101828]">
-            Update Bank Details
+            {formMode === "add"
+              ? "Add another payout account"
+              : formMode === "edit"
+                ? "Update bank details"
+                : "Update Bank Details"}
           </DialogTitle>
           <DialogDescription className="text-[#667085] mt-2">
             Update your bank account details for payout processing.
@@ -338,6 +458,9 @@ function TeamBankDetailsModalWithoutVerification({
 
         <div className="mt-6">
           <TeamBankDetailsForm
+            mode={formMode}
+            payoutId={payoutId}
+            initialAccount={initialAccount}
             onSuccess={() => {
               onSuccess?.();
               onOpenChange(false);

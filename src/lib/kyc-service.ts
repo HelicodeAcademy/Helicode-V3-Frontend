@@ -65,10 +65,16 @@ export async function submitEmployerDocuments(
 export async function getOffRampQuote(
   amount: number,
   currency?: string,
+  bankPayoutId?: string,
 ): Promise<OffRampQuoteResponse> {
-  const body: { amount: number; currency?: string } = { amount };
+  const body: { amount: number; currency?: string; bankPayoutId?: string } = {
+    amount,
+  };
   if (currency) {
     body.currency = currency;
+  }
+  if (bankPayoutId) {
+    body.bankPayoutId = bankPayoutId;
   }
   const response = await teamPost<OffRampQuoteResponse>(
     "/team/wallet/offramp/fiat/quote",

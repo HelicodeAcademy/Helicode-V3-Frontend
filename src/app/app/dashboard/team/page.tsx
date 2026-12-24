@@ -34,6 +34,7 @@ import {
 import { getCompanyDetails } from "@/lib/company-details";
 import { getPayrollGroups, type PayrollGroup } from "@/lib/payroll-service";
 import { getTeamMembers } from "@/lib/team-service";
+import { formatMemberSalary } from "@/lib/local-currency-payroll";
 import { cn } from "@/lib/utils";
 import {
   useTeamStore,
@@ -66,13 +67,8 @@ function inTab(member: TeamMember, tab: Tab) {
 }
 
 function payLabel(member: TeamMember) {
-  if (member.localAmount != null && member.localCurrency) {
-    return `${member.localAmount.toLocaleString()} ${member.localCurrency}`;
-  }
-  return `$${Number(member.amount).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const pay = formatMemberSalary(member);
+  return pay.usdcEstimate ? `${pay.salary} (${pay.usdcEstimate})` : pay.salary;
 }
 
 function statusLabel(status: TeamMember["status"]) {

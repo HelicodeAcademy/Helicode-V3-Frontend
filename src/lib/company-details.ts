@@ -17,6 +17,9 @@ export interface CompanyKycSummary {
   offrampFeePercent?: number;
   offrampKycStatus?: boolean;
   bankPayoutStatus?: boolean;
+  localCurrencyPayEnabled?: boolean;
+  localSalaryAtPayEnabled?: boolean;
+  multipleBankPayoutsEnabled?: boolean;
 }
 
 export interface CompanyDetailsResponse {
@@ -34,6 +37,8 @@ export interface CompanyDetailsResponse {
   companyFiatOfframpEnabled?: boolean;
   bridgeFiatPayoutEnabled?: boolean;
   localCurrencyPayEnabled?: boolean;
+  localSalaryAtPayEnabled?: boolean;
+  multipleBankPayoutsEnabled?: boolean;
   offrampFeePercent?: number;
   payrollFeePercent?: number;
   currencyAccountsEnabled?: boolean;
@@ -58,4 +63,18 @@ export interface CompanyDetailsResponse {
 export async function getCompanyDetails(): Promise<CompanyDetailsResponse> {
   const response = await get<CompanyDetailsResponse>(`/company/me`);
   return response.data;
+}
+
+export function isLocalSalaryAtPayEnabled(
+  company:
+    | Pick<
+        CompanyDetailsResponse,
+        "localSalaryAtPayEnabled" | "localCurrencyPayEnabled" | "kyc"
+      >
+    | null
+    | undefined,
+): boolean {
+  return Boolean(
+    company?.localSalaryAtPayEnabled ?? company?.kyc?.localSalaryAtPayEnabled,
+  );
 }

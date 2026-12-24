@@ -16,6 +16,7 @@ import { requestTransactionVerificationCode } from "@/lib/transaction-verificati
 import { useMoneyTwoFa } from "@/hooks/use-money-two-fa";
 import {
   currencySymbol,
+  formatPayrollMoney,
   isLocalPayrollCurrency,
   payrollCurrencyOptionsForCountry,
 } from "@/lib/local-currency-payroll";
@@ -26,6 +27,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  getCompanyDetails,
+  isLocalSalaryAtPayEnabled,
+} from "@/lib/company-details";
+import {
+  previewPayrollPay,
+  type PayPreviewResponse,
+} from "@/lib/payroll-service";
 
 interface PayTeamMemberModalProps {
   open: boolean;
@@ -48,12 +57,16 @@ export function PayTeamMemberModal({
   const [verificationError, setVerificationError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending] = useState(false);
+  const [localSalaryAtPayEnabled, setLocalSalaryAtPayEnabled] = useState(false);
+  const [payPreview, setPayPreview] = useState<PayPreviewResponse | null>(null);
+  const [previewError, setPreviewError] = useState("");
   const { requireAuthenticator, handleSubmitError } = useMoneyTwoFa();
 
   const currencyOptions = payrollCurrencyOptionsForCountry(
     member?.country ?? "",
   );
   const prefix = currencySymbol(payCurrency);
+  const previewMember = payPreview?.members[0];
 
   // Reset on open
   useEffect(() => {
@@ -71,15 +84,56 @@ export function PayTeamMemberModal({
       );
       setAmountError("");
       setVerificationError("");
+      setPayPreview(null);
+      setPreviewError("");
+      void getCompanyDetails()
+        .then((company) => {
+          setLocalSalaryAtPayEnabled(isLocalSalaryAtPayEnabled(company));
+        })
+        .catch(() => {
+          setLocalSalaryAtPayEnabled(false);
+        });
     }
   }, [open, member]);
 
-  const handleContinueToPay = () => {
+  const loadPreview = async () => {
+    if (!member) return false;
+    setIsSubmitting(true);
+    setPreviewError("");
+    try {
+      const preview = await previewPayrollPay({
+        teamId: member.id,
+        amount: Number(amount),
+        currency: isLocalPayrollCurrency(payCurrency) ? payCurrency : "USD",
+      });
+      setPayPreview(preview);
+      return true;
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not fetch payout rate";
+      setPreviewError(message);
+      setPayPreview(null);
+      toast.error(message);
+      return false;
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleContinueToPay = async () => {
     if (!amount || isNaN(Number(amount)) || Number(amount) <= 0) {
       setAmountError("Enter a valid amount.");
       return;
     }
     setAmountError("");
+
+    if (localSalaryAtPayEnabled && !payPreview) {
+      const previewed = await loadPreview();
+      if (!previewed) return;
+      return;
+    }
 
     // Request verification code before showing verification step
     requestCode();
@@ -193,7 +247,14 @@ export function PayTeamMemberModal({
                 <div className="mb-2 flex items-center justify-between gap-3">
                   <p className="text-sm text-[#667085]">Amount</p>
                   {currencyOptions.length > 1 && (
-                    <Select value={payCurrency} onValueChange={setPayCurrency}>
+                    <Select
+                      value={payCurrency}
+                      onValueChange={(value) => {
+                        setPayCurrency(value);
+                        setPayPreview(null);
+                        setPreviewError("");
+                      }}
+                    >
                       <SelectTrigger className="h-8 w-28 border-[#E4E7EC] text-xs">
                         <SelectValue />
                       </SelectTrigger>
@@ -218,6 +279,8 @@ export function PayTeamMemberModal({
                     onChange={(e) => {
                       setAmount(e.target.value);
                       setAmountError("");
+                      setPayPreview(null);
+                      setPreviewError("");
                     }}
                     onWheel={(e) => e.currentTarget.blur()}
                     placeholder="0.00"
@@ -233,16 +296,67 @@ export function PayTeamMemberModal({
                   <p className="text-xs text-red-500 mt-1">{amountError}</p>
                 )}
               </div>
+
+              {localSalaryAtPayEnabled && previewMember && payPreview && (
+                <div className="mt-3 space-y-2 rounded-xl bg-white px-4 py-3.5 text-sm">
+                  {previewMember.localAmount != null &&
+                    previewMember.localCurrency && (
+                      <div className="flex justify-between text-[#667085]">
+                        <span>Salary</span>
+                        <span className="font-semibold text-[#101928]">
+                          {formatPayrollMoney(
+                            previewMember.localAmount,
+                            previewMember.localCurrency,
+                          )}
+                        </span>
+                      </div>
+                    )}
+                  <div className="flex justify-between text-[#667085]">
+                    <span>Member receives</span>
+                    <span className="font-semibold text-[#101928]">
+                      {formatPayrollMoney(previewMember.amount, "USDC")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#667085]">
+                    <span>Fee</span>
+                    <span className="font-semibold text-[#101928]">
+                      {formatPayrollMoney(payPreview.totalFee, "USDC")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-[#667085]">
+                    <span>Total debit</span>
+                    <span className="font-semibold text-[#101928]">
+                      {formatPayrollMoney(payPreview.totalDebited, "USDC")}
+                    </span>
+                  </div>
+                  {previewMember.fxRate != null && (
+                    <p className="text-xs text-[#667085]">
+                      Live rate: {previewMember.fxRate.toLocaleString()}{" "}
+                      {previewMember.localCurrency} per USDC
+                    </p>
+                  )}
+                </div>
+              )}
+              {previewError && (
+                <p className="mt-3 text-xs text-red-500">{previewError}</p>
+              )}
             </div>
 
             {/* Footer */}
             <div className="flex justify-end px-5 py-4">
               <Button
                 variant="primary"
-                onClick={handleContinueToPay}
+                onClick={() => void handleContinueToPay()}
+                disabled={isSubmitting}
                 className="hover:bg-[#101828]/90"
               >
-                Continue
+                {isSubmitting
+                  ? localSalaryAtPayEnabled && !payPreview
+                    ? "Getting quote..."
+                    : "Sending code..."
+                  : localSalaryAtPayEnabled && !payPreview
+                    ? "Preview payment"
+                    : "Continue"}
               </Button>
             </div>
           </div>

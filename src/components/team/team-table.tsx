@@ -38,6 +38,7 @@ import { toast } from "react-hot-toast";
 import { getFlagEmoji } from "@/lib/countries";
 import { EditTeamMemberModal } from "./edit-team-member-modal";
 import { PayTeamMemberModal } from "./pay-team-member-modal";
+import { formatMemberSalary } from "@/lib/local-currency-payroll";
 
 export type TeamSortKey =
   | "name"
@@ -209,9 +210,19 @@ export function TeamTable({
                         </div>
                       </TableCell>
                       <TableCell className="py-3 text-sm font-medium text-[#101828]">
-                        {member.localAmount != null && member.localCurrency
-                          ? `${member.localAmount.toLocaleString()} ${member.localCurrency}`
-                          : `$${Number(member.amount).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                        {(() => {
+                          const pay = formatMemberSalary(member);
+                          return (
+                            <div>
+                              <div>{pay.salary}</div>
+                              {pay.usdcEstimate && (
+                                <div className="text-xs font-normal text-[#667085]">
+                                  {pay.usdcEstimate}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="py-3 text-sm text-[#101828]">
                         {member.dateJoined

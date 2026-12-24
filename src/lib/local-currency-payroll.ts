@@ -138,6 +138,20 @@ export function formatPayrollMoney(
   })} ${code}`;
 }
 
+export function formatMemberSalary(member: {
+  amount: number;
+  localAmount?: number | null;
+  localCurrency?: string | null;
+}): { salary: string; usdcEstimate?: string } {
+  if (member.localAmount != null && member.localCurrency) {
+    return {
+      salary: formatPayrollMoney(member.localAmount, member.localCurrency),
+      usdcEstimate: `≈ ${formatPayrollMoney(member.amount, "USDC")}`,
+    };
+  }
+  return { salary: formatPayrollMoney(member.amount, "USD") };
+}
+
 export function currencySymbol(currency?: string | null): string {
   const code = (currency || "USD").toUpperCase();
   switch (code) {

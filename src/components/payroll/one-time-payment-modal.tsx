@@ -35,9 +35,16 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useDebounce } from "@/hooks/use-debounce";
-import { getCompanyDetails } from "@/lib/company-details";
+import {
+  getCompanyDetails,
+  isLocalSalaryAtPayEnabled,
+} from "@/lib/company-details";
 import { previewPayrollFee } from "@/lib/transaction-service";
 import { useMoneyTwoFa } from "@/hooks/use-money-two-fa";
+import {
+  previewPayrollPay,
+  type PayPreviewResponse,
+} from "@/lib/payroll-service";
 
 interface OneTimePaymentModalProps {
   open: boolean;
@@ -198,6 +205,9 @@ export function OneTimePaymentModal({
   const [isResending] = useState(false);
   const [isLoadingMembers, setIsLoadingMembers] = useState(false);
   const [payrollFeePercent, setPayrollFeePercent] = useState(0);
+  const [localSalaryAtPayEnabled, setLocalSalaryAtPayEnabled] = useState(false);
+  const [payPreview, setPayPreview] = useState<PayPreviewResponse | null>(null);
+  const [isPreviewing, setIsPreviewing] = useState(false);
   const [payrollQuote, setPayrollQuote] = useState<PayrollQuoteResponse | null>(
     null,
   );
@@ -218,6 +228,7 @@ export function OneTimePaymentModal({
     setNote("");
     setVerificationError("");
     setPayrollQuote(null);
+    setPayPreview(null);
     setPaymentResult(null);
     setPaidAt(null);
   }, []);
@@ -244,8 +255,10 @@ export function OneTimePaymentModal({
       try {
         const details = await getCompanyDetails();
         setPayrollFeePercent(details.payrollFeePercent ?? 0);
+        setLocalSalaryAtPayEnabled(isLocalSalaryAtPayEnabled(details));
       } catch {
         setPayrollFeePercent(0);
+        setLocalSalaryAtPayEnabled(false);
       }
     };
     void loadFee();
@@ -272,37 +285,56 @@ export function OneTimePaymentModal({
   );
   const debouncedAmount = useDebounce(amount, 400);
   const amountValue = Number(amount) || 0;
+  const previewMember = payPreview?.members[0];
   const settlementAmount =
-    isLocalPayrollCurrency(payCurrency) && payrollQuote
-      ? payrollQuote.settlementAmount
-      : amountValue;
-  const feePreview = previewPayrollFee(settlementAmount, payrollFeePercent);
+    previewMember?.amount ??
+    (isLocalPayrollCurrency(payCurrency)
+      ? (payrollQuote?.settlementAmount ?? 0)
+      : amountValue);
+  const feePreview =
+    payPreview?.totalFee ??
+    previewPayrollFee(settlementAmount, payrollFeePercent);
   const feeAmount = paymentResult?.fee != null ? paymentResult.fee : feePreview;
   const totalDebited =
     paymentResult?.totalDebited != null
       ? paymentResult.totalDebited
-      : settlementAmount + feePreview;
+      : (payPreview?.totalDebited ?? settlementAmount + feePreview);
   const balance = walletData?.balance ?? 0;
-  const balanceAfter = Math.max(balance - (settlementAmount + feePreview), 0);
+  const balanceAfter = Math.max(balance - totalDebited, 0);
   const selectedCurrency = payCurrency;
   const amountPrefix = currencySymbol(payCurrency);
 
   useEffect(() => {
     const parsed = Number(debouncedAmount);
+    const shouldQuoteLocal = isLocalPayrollCurrency(payCurrency);
+    const shouldPreview = localSalaryAtPayEnabled;
     if (
       !selectedMember ||
-      !isLocalPayrollCurrency(payCurrency) ||
+      (!shouldQuoteLocal && !shouldPreview) ||
       !debouncedAmount ||
       Number.isNaN(parsed) ||
       parsed <= 0
     ) {
       setPayrollQuote(null);
+      setPayPreview(null);
       return;
     }
 
     let cancelled = false;
     const run = async () => {
       try {
+        if (localSalaryAtPayEnabled) {
+          const preview = await previewPayrollPay({
+            teamId: selectedMember.id,
+            amount: parsed,
+            currency: shouldQuoteLocal ? payCurrency : "USD",
+          });
+          if (!cancelled) {
+            setPayPreview(preview);
+            setPayrollQuote(null);
+          }
+          return;
+        }
         const quote = await quotePayrollSalary({
           country: selectedMember.country,
           currency: payCurrency,
@@ -310,14 +342,17 @@ export function OneTimePaymentModal({
         });
         if (!cancelled) setPayrollQuote(quote);
       } catch {
-        if (!cancelled) setPayrollQuote(null);
+        if (!cancelled) {
+          setPayrollQuote(null);
+          setPayPreview(null);
+        }
       }
     };
     void run();
     return () => {
       cancelled = true;
     };
-  }, [debouncedAmount, payCurrency, selectedMember]);
+  }, [debouncedAmount, payCurrency, selectedMember, localSalaryAtPayEnabled]);
 
   const continueFromRecipient = () => {
     if (!selectedMember || !canPayMember(selectedMember)) {
@@ -332,11 +367,36 @@ export function OneTimePaymentModal({
     setStep("amount");
   };
 
-  const continueFromAmount = () => {
+  const continueFromAmount = async () => {
     if (!amount || Number.isNaN(amountValue) || amountValue <= 0) {
       toast.error("Enter a valid amount.");
       return;
     }
+    if (!selectedMember) return;
+
+    if (localSalaryAtPayEnabled) {
+      setIsPreviewing(true);
+      try {
+        const preview = await previewPayrollPay({
+          teamId: selectedMember.id,
+          amount: amountValue,
+          currency: isLocalPayrollCurrency(payCurrency) ? payCurrency : "USD",
+        });
+        setPayPreview(preview);
+        setStep("review");
+      } catch (error) {
+        setPayPreview(null);
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : "Could not fetch payout rate",
+        );
+      } finally {
+        setIsPreviewing(false);
+      }
+      return;
+    }
+
     setStep("review");
   };
 
@@ -681,15 +741,18 @@ export function OneTimePaymentModal({
                       </span>
                     )}
                   </div>
-                  {isLocalPayrollCurrency(payCurrency) && payrollQuote && (
-                    <p className="mt-2 text-xs text-[#66748C]">
-                      Settles as{" "}
-                      {formatMoney(
-                        payrollQuote.settlementAmount,
-                        payrollQuote.settlementCurrency,
-                      )}
-                    </p>
-                  )}
+                  {isLocalPayrollCurrency(payCurrency) &&
+                    (previewMember || payrollQuote) && (
+                      <p className="mt-2 text-xs text-[#66748C]">
+                        Settles as{" "}
+                        {formatMoney(
+                          previewMember?.amount ??
+                            payrollQuote?.settlementAmount ??
+                            0,
+                          "USDC",
+                        )}
+                      </p>
+                    )}
                 </div>
                 <div>
                   <p className="mb-2 text-sm font-semibold text-[#0C1424]">
@@ -746,7 +809,7 @@ export function OneTimePaymentModal({
                 <div className="flex justify-between text-[#66748C]">
                   <span>Total debited from USD account</span>
                   <span className="text-[#0C1424] font-semibold">
-                    {formatMoney(settlementAmount + feePreview)}
+                    {formatMoney(totalDebited)}
                   </span>
                 </div>
               </div>
@@ -764,9 +827,10 @@ export function OneTimePaymentModal({
               <Button
                 type="button"
                 className="bg-[#0052FF] text-white hover:bg-[#0041CC]"
-                onClick={continueFromAmount}
+                onClick={() => void continueFromAmount()}
+                disabled={isPreviewing}
               >
-                Review payment
+                {isPreviewing ? "Getting quote..." : "Review payment"}
               </Button>
             </div>
           </>
@@ -788,8 +852,16 @@ export function OneTimePaymentModal({
                   ["Pay from", "USD account"],
                   ["Arrives", "Instantly"],
                   ["Note", note || "—"],
+                  ...(previewMember
+                    ? ([
+                        [
+                          "Member receives",
+                          formatMoney(previewMember.amount, "USDC"),
+                        ],
+                      ] as const)
+                    : []),
                   ["Fee", formatMoney(feePreview)],
-                  ["Total debited", formatMoney(settlementAmount + feePreview)],
+                  ["Total debited", formatMoney(totalDebited)],
                   ["USD account after", formatMoney(balanceAfter)],
                 ].map(([label, value], index) => (
                   <div
@@ -862,8 +934,10 @@ export function OneTimePaymentModal({
               </h2>
               <p className="mt-2 text-sm text-[#66748C]">
                 {selectedMember.fullName} received{" "}
-                {formatMoney(amountValue, payCurrency)} in their Helicode
-                wallet.
+                {previewMember
+                  ? formatMoney(previewMember.amount, "USDC")
+                  : formatMoney(amountValue, payCurrency)}{" "}
+                in their Helicode wallet.
               </p>
 
               <div className="mt-5 space-y-3 rounded-xl bg-[#F9FAFB] px-4 py-3 text-sm">

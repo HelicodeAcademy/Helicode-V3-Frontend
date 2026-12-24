@@ -14,22 +14,35 @@ import {
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
 import {
+  addCompanyBankPayout,
   getCompanyQuidaxBanks,
   getCompanySupportedBanks,
   getCompanySupportedCountries,
   submitCompanyOfframpBank,
+  updateCompanyBankPayout,
+  verifyCompanyOfframpBank,
 } from "@/lib/company-offramp-service";
 import type {
   BankDetailsResponse,
   BankDetailsSubmissionData,
   QuidaxBank,
 } from "@/lib/team/team-kyc-service";
+import {
+  buildBankPayoutSubmitData,
+  isMaskedPayoutValue,
+  type BankPayoutFormMode,
+  type BankPayoutVerifyResult,
+  type SavedBankPayout,
+} from "@/lib/bank-payouts";
 import toast from "react-hot-toast";
 import { Loader2 } from "lucide-react";
 
 interface CompanyOfframpBankFormProps {
   onSuccess?: (bankDetails: BankDetailsResponse) => void;
   readOnly?: boolean;
+  mode?: BankPayoutFormMode;
+  payoutId?: string;
+  initialAccount?: SavedBankPayout | null;
 }
 
 interface CountryOption {
@@ -50,6 +63,9 @@ type QuidaxBankOption = QuidaxBank;
 export function CompanyOfframpBankForm({
   onSuccess,
   readOnly = false,
+  mode = "default",
+  payoutId,
+  initialAccount = null,
 }: CompanyOfframpBankFormProps) {
   const {
     control,
@@ -58,6 +74,7 @@ export function CompanyOfframpBankForm({
     formState: { errors, isSubmitting },
     reset,
     setValue,
+    getValues,
   } = useForm<BankDetailsSubmissionData>({
     defaultValues: {
       accountType: "bank",
@@ -74,17 +91,40 @@ export function CompanyOfframpBankForm({
   const [banks, setBanks] = useState<BankOption[]>([]);
   const [quidaxBanks, setQuidaxBanks] = useState<QuidaxBankOption[]>([]);
   const [loadingCountries, setLoadingCountries] = useState(true);
-  const [loadingBanks, setLoadingBanks] = useState(true);
+  const [loadingBanks, setLoadingBanks] = useState(false);
   const [selectedBankCode, setSelectedBankCode] = useState<string>("");
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [verifyResult, setVerifyResult] =
+    useState<BankPayoutVerifyResult | null>(null);
+  const [verifyError, setVerifyError] = useState("");
   const selectedCountry = watch("country");
   const selectedAccountType = watch("accountType");
 
-  // Check if the country uses Quidax (Nigeria or Ghana)
   const isQuidaxCountry = selectedCountry === "NG" || selectedCountry === "GH";
 
   useEffect(() => {
     fetchCountries();
   }, []);
+
+  useEffect(() => {
+    if (!initialAccount) return;
+    reset({
+      accountType: initialAccount.accountType ?? "bank",
+      country: initialAccount.country || "",
+      currencyCode: initialAccount.currencyCode || "",
+      bankName: initialAccount.bankName || "",
+      bankBranch: initialAccount.bankBranch || "",
+      accountName: isMaskedPayoutValue(initialAccount.accountName)
+        ? ""
+        : initialAccount.accountName || "",
+      accountNumber: isMaskedPayoutValue(initialAccount.accountNumber)
+        ? ""
+        : initialAccount.accountNumber || "",
+    });
+    setSelectedBankCode(initialAccount.bankCode || "");
+    setVerifyResult(null);
+    setVerifyError("");
+  }, [initialAccount, reset]);
 
   const fetchCountries = async () => {
     try {
@@ -102,23 +142,28 @@ export function CompanyOfframpBankForm({
   };
 
   useEffect(() => {
-    if (selectedCountry) {
-      const country = countries.find((c) => c.code === selectedCountry);
-      if (country?.currency) {
-        // Auto-set currency when country changes
-        setValue("currencyCode", country.currency);
-        fetchBanks(selectedCountry, country.currency);
-      }
+    if (!selectedCountry || countries.length === 0) return;
+    const country = countries.find((c) => c.code === selectedCountry);
+    if (country?.currency) {
+      setValue("currencyCode", country.currency);
+      fetchBanks(
+        selectedCountry,
+        country.currency,
+        selectedAccountType === "momo" ? "momo" : "bank",
+      );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedCountry]);
+  }, [selectedCountry, selectedAccountType, countries]);
 
-  const fetchBanks = async (countryCode: string, currencyCode: string) => {
+  const fetchBanks = async (
+    countryCode: string,
+    currencyCode: string,
+    payoutType: "bank" | "momo",
+  ) => {
     try {
       setLoadingBanks(true);
-      // Use Quidax for Nigeria and Ghana
       if (countryCode === "NG" || countryCode === "GH") {
-        const response = await getCompanyQuidaxBanks(countryCode, "bank");
+        const response = await getCompanyQuidaxBanks(countryCode, payoutType);
         setQuidaxBanks(response.banks || []);
         setBanks([]);
       } else {
@@ -129,9 +174,6 @@ export function CompanyOfframpBankForm({
         const uniqueBanks = Array.from(
           new Map(response.banks.map((bank) => [bank.name, bank])).values(),
         );
-        // setBanks(uniqueBanks as BankOption[]) || []);
-        // setBanks((response.banks as BankOption[]) || []);s\\\
-
         setBanks(uniqueBanks as BankOption[]);
         setQuidaxBanks([]);
       }
@@ -148,20 +190,84 @@ export function CompanyOfframpBankForm({
     }
   };
 
+  const buildSubmitData = (data: BankDetailsSubmissionData) =>
+    buildBankPayoutSubmitData(
+      data,
+      isQuidaxCountry && selectedBankCode ? selectedBankCode : data.bankCode,
+    );
+
+  const handleVerify = async () => {
+    const data = getValues();
+    if (!data.bankName || !data.accountName || !data.accountNumber) {
+      toast.error("Fill in the bank, account name, and account number first.");
+      return;
+    }
+    if (isQuidaxCountry && !selectedBankCode) {
+      toast.error("Select a bank or mobile money provider before verifying.");
+      return;
+    }
+
+    try {
+      setIsVerifying(true);
+      setVerifyError("");
+      const result = await verifyCompanyOfframpBank(buildSubmitData(data));
+      setVerifyResult(result);
+      if (result.nameMatches) {
+        toast.success("Account verified");
+      }
+    } catch (error) {
+      setVerifyResult(null);
+      const errorMessage =
+        error instanceof Error
+          ? error.message
+          : "Could not verify this account number. Check the bank and account number.";
+      setVerifyError(errorMessage);
+      toast.error(errorMessage);
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   const onSubmit = async (data: BankDetailsSubmissionData) => {
     try {
-      // Add bank code if using Qidax
-      const submitData = {
-        ...data,
-        ...(isQuidaxCountry &&
-          selectedBankCode && { bankCode: selectedBankCode }),
-      };
-      const response = await submitCompanyOfframpBank(submitData);
-      toast.success("Bank details saved successfully!");
+      const submitData = buildSubmitData(data);
 
+      if (mode === "add") {
+        await addCompanyBankPayout(submitData);
+      } else if (mode === "edit" && payoutId) {
+        await updateCompanyBankPayout(payoutId, submitData);
+      } else {
+        const response = await submitCompanyOfframpBank(submitData);
+        toast.success("Bank details saved successfully!");
+        reset();
+        setSelectedBankCode("");
+        setVerifyResult(null);
+        onSuccess?.(response);
+        return;
+      }
+
+      toast.success("Bank details saved successfully!");
       reset();
       setSelectedBankCode("");
-      onSuccess?.(response);
+      setVerifyResult(null);
+      onSuccess?.({
+        bankPayout: {
+          id: payoutId ?? "",
+          country: submitData.country,
+          currencyCode: submitData.currencyCode,
+          channelId: "",
+          networkId: "",
+          bankName: submitData.bankName,
+          bankBranch: submitData.bankBranch,
+          accountName: submitData.accountName,
+          accountNumber: submitData.accountNumber,
+          updatedAt: "",
+        },
+        bridgeKyc: {
+          kycStatus: "not_started",
+          tosStatus: "pending",
+        },
+      });
     } catch (error) {
       const errorMessage =
         error instanceof Error ? error.message : "Failed to save bank details";
@@ -187,7 +293,13 @@ export function CompanyOfframpBankForm({
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-      {/* Account type */}
+      {mode === "edit" && (
+        <p className="text-sm text-[#667085]">
+          Re-enter the account name and number if they are hidden, then verify
+          before saving.
+        </p>
+      )}
+
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           Account Type <span className="text-[#FF3F3F]">*</span>
@@ -197,7 +309,15 @@ export function CompanyOfframpBankForm({
           control={control}
           rules={{ required: "Account type is required" }}
           render={({ field }) => (
-            <Select value={field.value} onValueChange={field.onChange}>
+            <Select
+              value={field.value}
+              onValueChange={(value) => {
+                field.onChange(value);
+                setValue("bankName", "");
+                setSelectedBankCode("");
+                setVerifyResult(null);
+              }}
+            >
               <SelectTrigger className="w-full border-[#D0D5DD] focus:border-[#0084FD]">
                 <SelectValue placeholder="Select account type" />
               </SelectTrigger>
@@ -214,7 +334,7 @@ export function CompanyOfframpBankForm({
           </p>
         )}
       </div>
-      {/* Country */}
+
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           Country <span className="text-[#FF3F3F]">*</span>
@@ -226,7 +346,12 @@ export function CompanyOfframpBankForm({
           render={({ field }) => (
             <SearchableSelect
               value={field.value}
-              onValueChange={field.onChange}
+              onValueChange={(value) => {
+                field.onChange(value);
+                setValue("bankName", "");
+                setSelectedBankCode("");
+                setVerifyResult(null);
+              }}
               placeholder="Select country"
               searchPlaceholder="Search country..."
               emptyText="No country found"
@@ -244,7 +369,6 @@ export function CompanyOfframpBankForm({
         )}
       </div>
 
-      {/* Currency Code: Auto populated */}
       {selectedCountryData?.currency && (
         <div>
           <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
@@ -256,7 +380,6 @@ export function CompanyOfframpBankForm({
         </div>
       )}
 
-      {/* Bank Name */}
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           {selectedAccountType === "momo" ? "Momo Provider" : "Bank Name"}{" "}
@@ -269,18 +392,17 @@ export function CompanyOfframpBankForm({
             required: `${selectedAccountType === "momo" ? "Momo provider" : "Bank name"} is required`,
           }}
           render={({ field }) => {
-            // If Quidax banks are available (Nigeria/Ghana), show Quidax dropdown
-            if (
-              quidaxBanks.length > 0 &&
-              selectedAccountType === "bank" &&
-              !loadingBanks
-            ) {
+            if (quidaxBanks.length > 0 && !loadingBanks) {
               return (
                 <SearchableSelect
                   value={field.value}
-                  placeholder="Select bank"
-                  searchPlaceholder="Search bank..."
-                  emptyText="No bank found"
+                  placeholder={
+                    selectedAccountType === "momo"
+                      ? "Select provider"
+                      : "Select bank"
+                  }
+                  searchPlaceholder="Search..."
+                  emptyText="No result found"
                   options={quidaxBanks.map((bank) => ({
                     value: bank.name,
                     label: bank.name,
@@ -293,11 +415,11 @@ export function CompanyOfframpBankForm({
                     if (selectedBank) {
                       setSelectedBankCode(selectedBank.code);
                     }
+                    setVerifyResult(null);
                   }}
                 />
               );
             }
-            // If standard banks are available, show standard dropdown
             if (
               banks.length > 0 &&
               selectedAccountType === "bank" &&
@@ -317,7 +439,6 @@ export function CompanyOfframpBankForm({
                 />
               );
             }
-            // Otherwise show text input
             return (
               <Input
                 {...field}
@@ -342,7 +463,6 @@ export function CompanyOfframpBankForm({
         )}
       </div>
 
-      {/* Bank Code - Auto populated for Quidax */}
       {isQuidaxCountry && selectedBankCode && (
         <div>
           <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
@@ -356,7 +476,7 @@ export function CompanyOfframpBankForm({
           </p>
         </div>
       )}
-      {/* Bank Branch */}
+
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           {selectedAccountType === "momo" ? "Branch/Region" : "Bank Branch"}{" "}
@@ -385,7 +505,6 @@ export function CompanyOfframpBankForm({
         )}
       </div>
 
-      {/* Account Name */}
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           Account Name <span className="text-[#FF3F3F]">*</span>
@@ -395,7 +514,14 @@ export function CompanyOfframpBankForm({
           control={control}
           rules={{ required: "Account name is required" }}
           render={({ field }) => (
-            <Input {...field} placeholder="Your name as shown in bank" />
+            <Input
+              {...field}
+              placeholder="Your name as shown in bank"
+              onChange={(event) => {
+                field.onChange(event);
+                setVerifyResult(null);
+              }}
+            />
           )}
         />
         {errors.accountName && (
@@ -405,7 +531,6 @@ export function CompanyOfframpBankForm({
         )}
       </div>
 
-      {/* Account Number */}
       <div>
         <label className="block text-sm font-medium text-[#0F112A] mb-2.5">
           Account Number <span className="text-[#FF3F3F]">*</span>
@@ -415,7 +540,14 @@ export function CompanyOfframpBankForm({
           control={control}
           rules={{ required: "Account number is required" }}
           render={({ field }) => (
-            <Input {...field} placeholder="Your account number" />
+            <Input
+              {...field}
+              placeholder="Your account number"
+              onChange={(event) => {
+                field.onChange(event);
+                setVerifyResult(null);
+              }}
+            />
           )}
         />
         {errors.accountNumber && (
@@ -425,7 +557,57 @@ export function CompanyOfframpBankForm({
         )}
       </div>
 
-      {/* Submit Button */}
+      <div className="space-y-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => void handleVerify()}
+          disabled={isVerifying || readOnly}
+          className="w-full"
+        >
+          {isVerifying ? (
+            <div className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Verifying...
+            </div>
+          ) : (
+            "Verify account"
+          )}
+        </Button>
+        {verifyResult && (
+          <div className="rounded-lg border border-[#EAEAEA] bg-[#F9FAFB] px-3 py-2">
+            <p className="text-sm text-[#101828]">
+              Resolved name:{" "}
+              <span className="font-medium">{verifyResult.accountName}</span>
+            </p>
+            {!verifyResult.nameMatches && (
+              <div className="mt-2 space-y-2">
+                <p className="text-xs text-[#9A5B00]">
+                  The resolved name does not match the name you entered. You can
+                  keep the resolved name or correct the form before saving.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-8 text-xs"
+                  onClick={() => {
+                    setValue("accountName", verifyResult.accountName);
+                    setVerifyResult({ ...verifyResult, nameMatches: true });
+                  }}
+                >
+                  Use resolved name
+                </Button>
+              </div>
+            )}
+          </div>
+        )}
+        {verifyError && (
+          <p className="text-xs text-[#DC2626]">
+            {verifyError} You can still save after checking the details.
+          </p>
+        )}
+      </div>
+
       <Button
         type="submit"
         disabled={isSubmitting || readOnly}

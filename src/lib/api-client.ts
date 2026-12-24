@@ -294,6 +294,12 @@ export async function teamGet<T>(endpoint: string): Promise<ApiResponse<T>> {
   });
 }
 
+export async function teamDel<T>(endpoint: string): Promise<ApiResponse<T>> {
+  return teamApiCall<T>(endpoint, {
+    method: "DELETE",
+  });
+}
+
 export async function teamPostFormData<T>(
   endpoint: string,
   formData: FormData,

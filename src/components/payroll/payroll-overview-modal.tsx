@@ -3,16 +3,24 @@
 import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-// import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useTeamStore } from "@/store/team-store";
 import toast from "react-hot-toast";
 import { useRouter } from "next/navigation";
 import Image from "next/image";
-import { payAllPayrollGroups } from "@/lib/payroll-service";
+import {
+  payAllPayrollGroups,
+  previewPayrollPay,
+  type PayPreviewResponse,
+} from "@/lib/payroll-service";
 import { EmailVerificationCodeStep } from "@/components/ui/email-verification-code-step";
 import { requestTransactionVerificationCode } from "@/lib/transaction-verification-service";
 import { useMoneyTwoFa } from "@/hooks/use-money-two-fa";
+import { formatPayrollMoney } from "@/lib/local-currency-payroll";
+import {
+  getCompanyDetails,
+  isLocalSalaryAtPayEnabled,
+} from "@/lib/company-details";
 
 interface PayrollOverviewModalProps {
   open: boolean;
@@ -30,7 +38,6 @@ function getInitials(name: string) {
     .toUpperCase();
 }
 
-// Deterministic pastel color per name so avatars don't all look the same
 const AVATAR_COLORS = [
   "bg-[#FFED94] text-[#7A6500]",
   "bg-[#D1FAE5] text-[#065F46]",
@@ -50,26 +57,55 @@ export function PayrollOverviewModal({
   open,
   onOpenChange,
 }: PayrollOverviewModalProps) {
-  // const totalPayout = employees.reduce((sum, emp) => sum + emp.amount, 0);
-
   const router = useRouter();
   const { members } = useTeamStore();
   const [step, setStep] = useState<OverviewStep>("overview");
   const [verificationError, setVerificationError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isResending] = useState(false);
+  const [localSalaryAtPayEnabled, setLocalSalaryAtPayEnabled] = useState(false);
+  const [payPreview, setPayPreview] = useState<PayPreviewResponse | null>(null);
+  const [previewError, setPreviewError] = useState("");
+  const [isPreviewing, setIsPreviewing] = useState(false);
   const { requireAuthenticator, handleSubmitError } = useMoneyTwoFa();
 
-  // Only active members
   const activeMembers = members.filter((m) => m.status === "Active");
-  const totalPayout = activeMembers.reduce((sum, m) => sum + m.amount, 0);
+  const previewByTeamId = new Map(
+    (payPreview?.members ?? []).map((member) => [member.teamId, member]),
+  );
+  const totalPayout = localSalaryAtPayEnabled
+    ? (payPreview?.totalDebited ?? 0)
+    : activeMembers.reduce((sum, m) => sum + m.amount, 0);
 
-  // Reset on open
   useEffect(() => {
-    if (open) {
-      setStep("overview");
-      setVerificationError("");
-    }
+    if (!open) return;
+    setStep("overview");
+    setVerificationError("");
+    setPayPreview(null);
+    setPreviewError("");
+
+    const loadPreview = async () => {
+      setIsPreviewing(true);
+      try {
+        const company = await getCompanyDetails();
+        const enabled = isLocalSalaryAtPayEnabled(company);
+        setLocalSalaryAtPayEnabled(enabled);
+        if (!enabled) return;
+        const preview = await previewPayrollPay({ all: true });
+        setPayPreview(preview);
+      } catch (error) {
+        const message =
+          error instanceof Error
+            ? error.message
+            : "Could not fetch payout rate";
+        setPreviewError(message);
+        setPayPreview(null);
+      } finally {
+        setIsPreviewing(false);
+      }
+    };
+
+    void loadPreview();
   }, [open]);
 
   const handleRequestCode = async () => {
@@ -87,6 +123,10 @@ export function PayrollOverviewModal({
   };
 
   const handlePayNow = async () => {
+    if (localSalaryAtPayEnabled && (!payPreview || previewError)) {
+      toast.error(previewError || "Could not fetch payout rate");
+      return;
+    }
     setIsSubmitting(true);
     try {
       await requestTransactionVerificationCode("COMPANY_PAY_NOW_ALL");
@@ -131,12 +171,10 @@ export function PayrollOverviewModal({
         )}
         showCloseButton={step !== "overview"}
       >
-        {/* ── Overview ── */}
         {step === "overview" && (
           <>
             <DialogTitle className="sr-only">Payroll Overview</DialogTitle>
             <div className="p-6">
-              {/* Header */}
               <div className="flex items-start justify-between mb-6">
                 <div>
                   <h2 className="text-2xl font-bold text-[#0F112A]">
@@ -150,63 +188,112 @@ export function PayrollOverviewModal({
                 </span>
               </div>
 
-              {/* Members grid */}
               {activeMembers.length === 0 ? (
                 <div className="flex items-center justify-center h-40 text-sm text-[#667085]">
                   No active team members to pay.
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-3 max-h-96 overflow-y-auto pr-1">
-                  {activeMembers.map((member) => (
-                    <div
-                      key={member.id}
-                      className="flex items-center gap-3 p-4 border border-[#E4E7EC] rounded-md bg-white"
-                    >
+                  {activeMembers.map((member) => {
+                    const preview = previewByTeamId.get(member.id);
+                    return (
                       <div
-                        className={cn(
-                          "h-8 w-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0",
-                          avatarColor(member.fullName),
-                        )}
+                        key={member.id}
+                        className="flex items-center gap-3 p-4 border border-[#E4E7EC] rounded-md bg-white"
                       >
-                        {getInitials(member.fullName)}
+                        <div
+                          className={cn(
+                            "h-8 w-8 rounded-full flex items-center justify-center text-xs font-semibold shrink-0",
+                            avatarColor(member.fullName),
+                          )}
+                        >
+                          {getInitials(member.fullName)}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-[#101928] truncate">
+                            {member.fullName}
+                          </p>
+                          <p className="text-xs text-[#BEBEBE] truncate">
+                            {member.role ??
+                              member.type.charAt(0) +
+                                member.type.slice(1).toLowerCase()}
+                          </p>
+                        </div>
+                        <div className="text-right shrink-0">
+                          {preview?.localAmount != null &&
+                          preview.localCurrency ? (
+                            <>
+                              <div className="text-sm font-semibold text-[#101828] bg-[#F2F2F2] px-2 py-1 rounded-full">
+                                {formatPayrollMoney(
+                                  preview.localAmount,
+                                  preview.localCurrency,
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs text-[#667085]">
+                                {formatPayrollMoney(preview.amount, "USDC")}
+                              </p>
+                            </>
+                          ) : member.localAmount != null &&
+                            member.localCurrency ? (
+                            <>
+                              <div className="text-sm font-semibold text-[#101828] bg-[#F2F2F2] px-2 py-1 rounded-full">
+                                {formatPayrollMoney(
+                                  member.localAmount,
+                                  member.localCurrency,
+                                )}
+                              </div>
+                              <p className="mt-1 text-xs text-[#667085]">
+                                {formatPayrollMoney(member.amount, "USDC")}
+                              </p>
+                            </>
+                          ) : (
+                            <div className="text-sm font-semibold text-[#101828] bg-[#F2F2F2] px-2 py-1 rounded-full">
+                              {formatPayrollMoney(
+                                preview?.amount ?? member.amount,
+                                "USDC",
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-[#101928] truncate">
-                          {member.fullName}
-                        </p>
-                        <p className="text-xs text-[#BEBEBE] truncate">
-                          {member.role ??
-                            member.type.charAt(0) +
-                              member.type.slice(1).toLowerCase()}
-                        </p>
-                      </div>
-                      <div className="text-sm font-semibold text-[#101828] shrink-0 bg-[#F2F2F2] px-2 py-1 rounded-full">
-                        $
-                        {member.amount.toLocaleString("en-US", {
-                          minimumFractionDigits: 2,
-                          maximumFractionDigits: 2,
-                        })}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
-              {/* Footer */}
+              {localSalaryAtPayEnabled && payPreview && (
+                <div className="mt-4 space-y-1 text-sm text-[#475367]">
+                  <div className="flex justify-between">
+                    <span>USDC total</span>
+                    <span>{formatPayrollMoney(payPreview.totalUsdc, "USDC")}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Fee</span>
+                    <span>{formatPayrollMoney(payPreview.totalFee, "USDC")}</span>
+                  </div>
+                </div>
+              )}
+              {previewError && (
+                <p className="mt-4 text-sm text-red-500">{previewError}</p>
+              )}
+
               <div className="flex items-end justify-between mt-6">
                 <div>
                   <p className="text-sm text-[#000000] mb-1">Total Payout</p>
                   <h3 className="text-3xl font-bold text-[#000000]">
-                    $
-                    {totalPayout.toLocaleString("en-US", {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {isPreviewing
+                      ? "…"
+                      : formatPayrollMoney(totalPayout, "USDC")}
                   </h3>
                 </div>
                 <button
                   onClick={handlePayNow}
-                  disabled={activeMembers.length === 0 || isSubmitting}
+                  disabled={
+                    activeMembers.length === 0 ||
+                    isSubmitting ||
+                    isPreviewing ||
+                    (localSalaryAtPayEnabled && !payPreview)
+                  }
                   className="bg-[#363636] text-white hover:bg-[#1f2937]/90 disabled:opacity-40 disabled:cursor-not-allowed px-4 py-2 rounded-md text-sm font-medium transition-colors"
                 >
                   {isSubmitting ? "Sending code..." : "Pay now"}
@@ -216,7 +303,6 @@ export function PayrollOverviewModal({
           </>
         )}
 
-        {/* ── Verification ── */}
         {step === "verification" && (
           <>
             <DialogTitle className="sr-only">
@@ -236,7 +322,6 @@ export function PayrollOverviewModal({
           </>
         )}
 
-        {/* ── Success ── */}
         {step === "success" && (
           <>
             <DialogTitle className="sr-only">Payment Sent</DialogTitle>
@@ -258,8 +343,6 @@ export function PayrollOverviewModal({
                   variant="primary"
                   onClick={handleGoHome}
                   className="hover:bg-[#101828]/90"
-                  // variant="outline"
-                  // className="border-[#E4E7EC] text-[#101928] hover:bg-[#f9fafb]"
                 >
                   Done
                 </Button>

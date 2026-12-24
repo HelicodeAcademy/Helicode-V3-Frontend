@@ -28,8 +28,8 @@ export function TeamWithdrawalModal({
             Withdraw Funds
           </DialogTitle>
           <DialogDescription className="text-[#667085] mt-2">
-            Withdraw funds from your wallet to your registered bank account in
-            local currency.
+            Withdraw funds from your wallet to a saved bank or mobile money
+            account in local currency.
           </DialogDescription>
         </DialogHeader>
 

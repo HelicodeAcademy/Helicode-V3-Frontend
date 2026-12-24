@@ -285,6 +285,9 @@ export default function TalentDashboardHomePage() {
                             localBalance,
                             localBalanceCurrency,
                           )}
+                          {teamData?.wallet.localBalanceEstimated
+                            ? " (estimated)"
+                            : ""}
                         </p>
                       )}
                     </div>

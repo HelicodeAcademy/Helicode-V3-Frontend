@@ -1,18 +1,27 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { CompanyDetailsResponse } from "@/lib/company-details";
 import {
   getCompanyBankPayoutStatus,
   getCompanyOfframpKycStatus,
   isCompanyFiatOfframpEnabled,
+  listCompanyBankPayouts,
 } from "@/lib/company-offramp-service";
+import {
+  isCompanyMultipleBankPayoutsEnabled,
+  sortBankPayouts,
+  type BankPayoutFormMode,
+  type SavedBankPayout,
+} from "@/lib/bank-payouts";
 import { hasCompanyAdminPermission } from "@/lib/permissions";
 import { cn } from "@/lib/utils";
 import { CompanyOfframpBankModal } from "./company-offramp-bank-modal";
 import { CompanyOfframpKycModal } from "./company-offramp-kyc-modal";
 import { CompanyOfframpViewBankModal } from "./company-offramp-view-bank-modal";
+import { CompanyBankPayoutsList } from "./company-bank-payouts-list";
+import toast from "react-hot-toast";
 
 interface CompanyOfframpSettingsSectionProps {
   companyDetails: CompanyDetailsResponse | null;
@@ -69,7 +78,44 @@ export function CompanyOfframpSettingsSection({
   const [kycModalOpen, setKycModalOpen] = useState(false);
   const [bankModalOpen, setBankModalOpen] = useState(false);
   const [bankModalMode, setBankModalMode] = useState<"add" | "update">("add");
+  const [formMode, setFormMode] = useState<BankPayoutFormMode>("default");
+  const [editingAccount, setEditingAccount] = useState<SavedBankPayout | null>(
+    null,
+  );
   const [viewBankModalOpen, setViewBankModalOpen] = useState(false);
+  const [viewingAccount, setViewingAccount] = useState<SavedBankPayout | null>(
+    null,
+  );
+  const [accounts, setAccounts] = useState<SavedBankPayout[]>([]);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
+
+  const multipleBankPayoutsEnabled =
+    isCompanyMultipleBankPayoutsEnabled(companyDetails);
+
+  const loadAccounts = useCallback(async () => {
+    if (!multipleBankPayoutsEnabled) {
+      setAccounts([]);
+      return;
+    }
+
+    try {
+      setLoadingAccounts(true);
+      const data = await listCompanyBankPayouts();
+      setAccounts(sortBankPayouts(data));
+    } catch (error) {
+      toast.error(
+        error instanceof Error
+          ? error.message
+          : "Failed to load payout accounts",
+      );
+    } finally {
+      setLoadingAccounts(false);
+    }
+  }, [multipleBankPayoutsEnabled]);
+
+  useEffect(() => {
+    void loadAccounts();
+  }, [loadAccounts]);
 
   if (!isCompanyFiatOfframpEnabled(companyDetails)) {
     return null;
@@ -91,6 +137,21 @@ export function CompanyOfframpSettingsSection({
 
   const handleSuccess = () => {
     onRefresh?.();
+    void loadAccounts();
+  };
+
+  const openAddAccount = (extra: boolean) => {
+    setEditingAccount(null);
+    setFormMode(extra ? "add" : "default");
+    setBankModalMode(extra ? "add" : bankPayoutComplete ? "update" : "add");
+    setBankModalOpen(true);
+  };
+
+  const openEditAccount = (account: SavedBankPayout) => {
+    setEditingAccount(account);
+    setFormMode("edit");
+    setBankModalMode("update");
+    setBankModalOpen(true);
   };
 
   return (
@@ -131,7 +192,6 @@ export function CompanyOfframpSettingsSection({
           <hr className="my-5 border-[#EDF1F7]" />
 
           <div className="mt-6 space-y-5">
-            {/* Step 1 — Verify identity */}
             <div className="flex items-start gap-4">
               <StepNumber number={1} active={!offrampKycComplete} />
 
@@ -171,7 +231,6 @@ export function CompanyOfframpSettingsSection({
 
             <hr className="my-5 border-[#EDF1F7]" />
 
-            {/* Step 2 — Add payout account */}
             <div className="flex items-start gap-3">
               <StepNumber
                 number={2}
@@ -194,7 +253,9 @@ export function CompanyOfframpSettingsSection({
                           : "text-[#98A2B3]",
                       )}
                     >
-                      Add a payout account
+                      {multipleBankPayoutsEnabled
+                        ? "Payout accounts"
+                        : "Add a payout account"}
                     </p>
                     <p
                       className={cn(
@@ -210,12 +271,15 @@ export function CompanyOfframpSettingsSection({
                     {bankPayoutComplete && <CompletedBadge />}
                   </div>
 
-                  {canWrite && (
+                  {!multipleBankPayoutsEnabled && canWrite && (
                     <div className="flex shrink-0 flex-wrap items-center gap-2">
                       {bankPayoutComplete && (
                         <Button
                           type="button"
-                          onClick={() => setViewBankModalOpen(true)}
+                          onClick={() => {
+                            setViewingAccount(null);
+                            setViewBankModalOpen(true);
+                          }}
                           variant="outline"
                           className="h-9 rounded-full border border-[#D0D5DD] bg-white px-4 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB]"
                         >
@@ -226,10 +290,7 @@ export function CompanyOfframpSettingsSection({
                         type="button"
                         onClick={() => {
                           if (!offrampKycComplete && !bankPayoutComplete) return;
-                          setBankModalMode(
-                            bankPayoutComplete ? "update" : "add",
-                          );
-                          setBankModalOpen(true);
+                          openAddAccount(false);
                         }}
                         disabled={!offrampKycComplete && !bankPayoutComplete}
                         variant={
@@ -251,17 +312,55 @@ export function CompanyOfframpSettingsSection({
                     </div>
                   )}
 
-                  {!canWrite && bankPayoutComplete && (
-                    <Button
-                      type="button"
-                      onClick={() => setViewBankModalOpen(true)}
-                      variant="outline"
-                      className="h-9 shrink-0 rounded-lg border-[#D0D5DD] bg-white px-4 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB]"
-                    >
-                      View account
-                    </Button>
-                  )}
+                  {!multipleBankPayoutsEnabled &&
+                    !canWrite &&
+                    bankPayoutComplete && (
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          setViewingAccount(null);
+                          setViewBankModalOpen(true);
+                        }}
+                        variant="outline"
+                        className="h-9 shrink-0 rounded-lg border-[#D0D5DD] bg-white px-4 text-sm font-medium text-[#344054] hover:bg-[#F9FAFB]"
+                      >
+                        View account
+                      </Button>
+                    )}
                 </div>
+
+                {multipleBankPayoutsEnabled && offrampKycComplete && (
+                  <div className="mt-4">
+                    {accounts.length === 0 && !loadingAccounts ? (
+                      canWrite ? (
+                        <Button
+                          type="button"
+                          onClick={() => openAddAccount(false)}
+                          className="h-9 rounded-full bg-[#0052FF] px-4 text-sm font-medium text-white hover:bg-[#0041CC]"
+                        >
+                          Add account
+                        </Button>
+                      ) : (
+                        <p className="text-sm text-[#667085]">
+                          No payout account has been added yet.
+                        </p>
+                      )
+                    ) : (
+                      <CompanyBankPayoutsList
+                        accounts={accounts}
+                        canWrite={canWrite}
+                        loading={loadingAccounts}
+                        onAdd={() => openAddAccount(true)}
+                        onEdit={openEditAccount}
+                        onView={(account) => {
+                          setViewingAccount(account);
+                          setViewBankModalOpen(true);
+                        }}
+                        onChanged={handleSuccess}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -279,11 +378,15 @@ export function CompanyOfframpSettingsSection({
         onOpenChange={setBankModalOpen}
         onSuccess={handleSuccess}
         mode={bankModalMode}
+        formMode={formMode}
+        payoutId={editingAccount?.id}
+        initialAccount={editingAccount}
       />
 
       <CompanyOfframpViewBankModal
         open={viewBankModalOpen}
         onOpenChange={setViewBankModalOpen}
+        account={viewingAccount}
       />
     </>
   );

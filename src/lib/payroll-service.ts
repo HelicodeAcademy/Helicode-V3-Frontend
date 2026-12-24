@@ -22,6 +22,7 @@ export interface PayrollGroup {
   updatedAt?: string;
   memberCount?: number;
   teamMembers?: PayrollTeamMember[];
+  totalPayoutAmount?: number;
 }
 
 export interface UpdatePayrollGroupRequest {
@@ -67,6 +68,37 @@ export interface PayslipMember {
   department: string;
   amount: number;
   currency: string;
+  localAmount?: number | null;
+  localCurrency?: string | null;
+}
+
+export interface PayPreviewRequest {
+  teamId?: string;
+  teamIds?: string[];
+  payrollGroupId?: string;
+  all?: boolean;
+  amount?: number;
+  currency?: string;
+}
+
+export interface PayPreviewMember {
+  teamId: string;
+  fullName: string;
+  country: string;
+  amount: number;
+  fee: number;
+  totalDebited: number;
+  localAmount: number | null;
+  localCurrency: string | null;
+  fxRate: number | null;
+  fxQuotedAt: string | null;
+}
+
+export interface PayPreviewResponse {
+  members: PayPreviewMember[];
+  totalUsdc: number;
+  totalFee: number;
+  totalDebited: number;
 }
 
 export interface PayslipData {
@@ -151,6 +183,16 @@ export async function updatePayrollGroupStatus(
 
 export async function deletePayrollGroup(id: string): Promise<void> {
   await del(`/payroll-groups/${id}`);
+}
+
+export async function previewPayrollPay(
+  body: PayPreviewRequest,
+): Promise<PayPreviewResponse> {
+  const response = await post<PayPreviewResponse>(
+    "/payroll-groups/pay-preview",
+    body,
+  );
+  return response.data;
 }
 
 export async function payAllPayrollGroups(
